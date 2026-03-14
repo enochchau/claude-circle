@@ -1,0 +1,49 @@
+{
+  "_comment": "Copy the 'hooks' section into your .claude/settings.json. Replace /path/to/claude-circle with your actual install path.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/claude-circle/hooks/on_stop.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/claude-circle/hooks/on_prompt_submit.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/claude-circle/hooks/on_session_start.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/claude-circle/hooks/on_session_end.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

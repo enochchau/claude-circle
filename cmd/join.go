@@ -21,7 +21,12 @@ var joinCmd = &cobra.Command{
 
 		// Default cwd to current working directory
 		if cwd == "" {
-			cwd, _ = os.Getwd()
+			var wdErr error
+			cwd, wdErr = os.Getwd()
+			if wdErr != nil {
+				fmt.Fprintln(os.Stderr, "Error getting working directory:", wdErr)
+				os.Exit(1)
+			}
 		}
 
 		d, err := db.Open()

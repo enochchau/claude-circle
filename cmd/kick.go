@@ -16,6 +16,11 @@ var kickCmd = &cobra.Command{
 		callerName, _ := cmd.Flags().GetString("name")
 		targetName, _ := cmd.Flags().GetString("target")
 
+		if callerName == targetName {
+			fmt.Fprintln(os.Stderr, "you cannot kick yourself")
+			os.Exit(1)
+		}
+
 		d, err := db.Open()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -23,35 +28,8 @@ var kickCmd = &cobra.Command{
 		}
 		defer d.Close()
 
-		// Permission check.
-		caller, err := d.GetMember(channel, callerName)
-		if err != nil {
+		if _, _, err := checkPermission(d, channel, callerName, targetName, "kick"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		if caller == nil {
-			fmt.Fprintf(os.Stderr, "%s is not a member of #%s\n", callerName, channel)
-			os.Exit(1)
-		}
-
-		target, err := d.GetMember(channel, targetName)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		if target == nil {
-			fmt.Fprintf(os.Stderr, "%s is not a member of #%s\n", targetName, channel)
-			os.Exit(1)
-		}
-
-		if caller.Role != "owner" && caller.Role != "moderator" {
-			fmt.Fprintf(os.Stderr, "%s does not have permission to kick (role: %s)\n", callerName, caller.Role)
-			os.Exit(1)
-		}
-
-		if caller.Priority <= target.Priority {
-			fmt.Fprintf(os.Stderr, "%s (priority %d) cannot kick %s (priority %d): insufficient priority\n",
-				callerName, caller.Priority, targetName, target.Priority)
 			os.Exit(1)
 		}
 

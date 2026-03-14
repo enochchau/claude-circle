@@ -10,6 +10,13 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+// Priority constants for member roles.
+const (
+	PriorityOwner     = 100
+	PriorityModerator = 50
+	PriorityMember    = 10
+)
+
 // DB wraps a SQLite database connection for claude-circle message passing.
 type DB struct {
 	conn *sql.DB
@@ -161,22 +168,6 @@ func (d *DB) GetChannel(name string) (*Channel, error) {
 	return &ch, nil
 }
 
-// SetTopic updates the topic for the given channel.
-func (d *DB) SetTopic(channelName, topic string) error {
-	res, err := d.conn.Exec(
-		"UPDATE channels SET topic = ? WHERE name = ?",
-		topic, channelName,
-	)
-	if err != nil {
-		return fmt.Errorf("set topic on %q: %w", channelName, err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("channel %q not found", channelName)
-	}
-	return nil
-}
-
 // ---------------------------------------------------------------------------
 // Members
 // ---------------------------------------------------------------------------
@@ -310,7 +301,10 @@ func (d *DB) Promote(channelName, instanceName, newRole string) error {
 	if err != nil {
 		return fmt.Errorf("promote %q in %q: %w", instanceName, channelName, err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected for promote %q in %q: %w", instanceName, channelName, err)
+	}
 	if n == 0 {
 		return fmt.Errorf("member %q not found in channel %q", instanceName, channelName)
 	}
@@ -326,7 +320,10 @@ func (d *DB) Kick(channelName, instanceName string) error {
 	if err != nil {
 		return fmt.Errorf("kick %q from %q: %w", instanceName, channelName, err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected for kick %q from %q: %w", instanceName, channelName, err)
+	}
 	if n == 0 {
 		return fmt.Errorf("member %q not found in channel %q", instanceName, channelName)
 	}
@@ -437,6 +434,40 @@ func (d *DB) RecvAll(instanceName string) (map[string][]Message, error) {
 	return result, nil
 }
 
+// DeleteChannel transactionally deletes a channel and all associated data.
+// Returns an error if the channel does not exist.
+func (d *DB) DeleteChannel(name string) error {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("begin delete channel tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Verify channel exists.
+	var exists int
+	err = tx.QueryRow("SELECT 1 FROM channels WHERE name = ?", name).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("channel %q not found", name)
+	}
+	if err != nil {
+		return fmt.Errorf("check channel %q: %w", name, err)
+	}
+
+	// Delete in dependency order: read_cursors → messages → members → channel.
+	for _, stmt := range []string{
+		"DELETE FROM read_cursors WHERE channel_name = ?",
+		"DELETE FROM messages WHERE channel_name = ?",
+		"DELETE FROM members WHERE channel_name = ?",
+		"DELETE FROM channels WHERE name = ?",
+	} {
+		if _, err := tx.Exec(stmt, name); err != nil {
+			return fmt.Errorf("delete channel %q: %w", name, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -444,11 +475,11 @@ func (d *DB) RecvAll(instanceName string) (map[string][]Message, error) {
 func rolePriority(role string) (int, error) {
 	switch role {
 	case "owner":
-		return 100, nil
+		return PriorityOwner, nil
 	case "moderator":
-		return 50, nil
+		return PriorityModerator, nil
 	case "member":
-		return 10, nil
+		return PriorityMember, nil
 	default:
 		return 0, fmt.Errorf("invalid role %q: must be owner, moderator, or member", role)
 	}

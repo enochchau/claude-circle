@@ -23,6 +23,17 @@ var sendCmd = &cobra.Command{
 		}
 		defer d.Close()
 
+		// Validate channel exists.
+		ch, err := d.GetChannel(channel)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if ch == nil {
+			fmt.Fprintf(os.Stderr, "Error: channel #%s does not exist\n", channel)
+			os.Exit(1)
+		}
+
 		// Validate sender is a member.
 		member, err := d.GetMember(channel, name)
 		if err != nil {

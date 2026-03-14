@@ -43,6 +43,25 @@ Hooks auto-poll for messages when `CLAUDE_CIRCLE_NAME` is set:
 - On prompt submit: injects pending messages as context
 - On session end: leaves all channels
 
+## MCP Server
+
+The MCP server (`cmd/mcp-server/main.go`) exposes claude-circle as MCP tools over stdio. It connects directly to the SQLite database — no CLI shelling out.
+
+**Tools:**
+
+| Tool | Description | Key Params |
+|------|-------------|------------|
+| `spawn_worker` | Launch claude in a tmux session, join channel, start task | `channel`, `task`, `worker_name`, `workdir?` |
+| `check_workers` | Receive all unread messages for caller | `name` |
+| `send_message` | Send a message to a channel | `channel`, `name`, `body` |
+| `recv_messages` | Receive from one or all channels | `name`, `channel?` |
+| `list_channels` | List all channels with member counts | (none) |
+| `list_members` | List members of a channel | `channel` |
+| `cleanup_channels` | Delete all channels with 0 members | (none) |
+| `delete_channel` | Delete a specific empty channel | `channel` |
+
+Configure via `.mcp.json` at the project root. Claude Code auto-discovers it.
+
 ## Database
 
 SQLite database at `~/.claude-circle/messages.db`. Shared across all instances.

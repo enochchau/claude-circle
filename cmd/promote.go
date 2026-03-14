@@ -24,35 +24,13 @@ var promoteCmd = &cobra.Command{
 		}
 		defer d.Close()
 
-		// Permission check.
-		caller, err := d.GetMember(channel, callerName)
-		if err != nil {
+		if _, _, err := checkPermission(d, channel, callerName, targetName, "promote"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		if caller == nil {
-			fmt.Fprintf(os.Stderr, "%s is not a member of #%s\n", callerName, channel)
-			os.Exit(1)
-		}
 
-		target, err := d.GetMember(channel, targetName)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		if target == nil {
-			fmt.Fprintf(os.Stderr, "%s is not a member of #%s\n", targetName, channel)
-			os.Exit(1)
-		}
-
-		if caller.Role != "owner" && caller.Role != "moderator" {
-			fmt.Fprintf(os.Stderr, "%s does not have permission to promote (role: %s)\n", callerName, caller.Role)
-			os.Exit(1)
-		}
-
-		if caller.Priority <= target.Priority {
-			fmt.Fprintf(os.Stderr, "%s (priority %d) cannot promote %s (priority %d): insufficient priority\n",
-				callerName, caller.Priority, targetName, target.Priority)
+		if role != "moderator" && role != "member" {
+			fmt.Fprintf(os.Stderr, "invalid role %q: must be 'moderator' or 'member'\n", role)
 			os.Exit(1)
 		}
 

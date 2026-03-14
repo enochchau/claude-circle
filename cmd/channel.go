@@ -35,7 +35,8 @@ var channelCreateCmd = &cobra.Command{
 		}
 
 		// Creator automatically joins as owner.
-		if err := d.Join(channelName, callerName, sessionID, "owner", 100, ""); err != nil {
+		cwd, _ := os.Getwd()
+		if err := d.Join(channelName, callerName, sessionID, "owner", 100, cwd); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

@@ -75,10 +75,14 @@ var recvCmd = &cobra.Command{
 				}
 			}
 
-			// Build member list string.
+			// Build member list string with cwd.
 			memberParts := make([]string, len(members))
 			for j, m := range members {
-				memberParts[j] = fmt.Sprintf("%s(%s)", m.InstanceName, m.Role)
+				if m.Cwd != "" {
+					memberParts[j] = fmt.Sprintf("%s(%s, cwd=%s)", m.InstanceName, m.Role, m.Cwd)
+				} else {
+					memberParts[j] = fmt.Sprintf("%s(%s)", m.InstanceName, m.Role)
+				}
 			}
 
 			// Determine caller's role for header.

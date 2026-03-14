@@ -19,6 +19,11 @@ var joinCmd = &cobra.Command{
 		sessionID, _ := cmd.Flags().GetString("session-id")
 		cwd, _ := cmd.Flags().GetString("cwd")
 
+		// Default cwd to current working directory
+		if cwd == "" {
+			cwd, _ = os.Getwd()
+		}
+
 		d, err := db.Open()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -1,0 +1,399 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/enochchau/claude-circle/db"
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+)
+
+func main() {
+	d, err := db.Open()
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+	defer d.Close()
+
+	s := server.NewMCPServer("claude-circle", "1.0.0")
+
+	s.AddTools(
+		spawnWorkerTool(d),
+		checkWorkersTool(d),
+		sendMessageTool(d),
+		recvMessagesTool(d),
+		listChannelsTool(d),
+		listMembersTool(d),
+		cleanupChannelsTool(d),
+		deleteChannelTool(d),
+	)
+
+	if err := server.ServeStdio(s); err != nil {
+		log.Fatalf("serve stdio: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// spawn_worker
+// ---------------------------------------------------------------------------
+
+func spawnWorkerTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("spawn_worker",
+		mcp.WithDescription("Launch a Claude Code worker in a tmux session, join a channel, and start a task"),
+		mcp.WithString("channel", mcp.Required(), mcp.Description("Channel name for the worker to join")),
+		mcp.WithString("task", mcp.Required(), mcp.Description("Task prompt for the worker")),
+		mcp.WithString("worker_name", mcp.Required(), mcp.Description("Name for the worker instance")),
+		mcp.WithString("workdir", mcp.Description("Working directory for the worker (defaults to cwd)")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channel, err := req.RequireString("channel")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			task, err := req.RequireString("task")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			workerName, err := req.RequireString("worker_name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			workdir := req.GetString("workdir", "")
+			if workdir == "" {
+				// The MCP server's own CWD is not the caller's directory.
+				// Check env vars that may carry the caller's working directory.
+				for _, env := range []string{"CLAUDE_WORKING_DIRECTORY", "INIT_CWD"} {
+					if v := os.Getenv(env); v != "" {
+						workdir = v
+						break
+					}
+				}
+			}
+			if workdir == "" {
+				return mcp.NewToolResultError("workdir parameter is required: unable to determine caller's working directory from environment"), nil
+			}
+
+			// Ensure channel exists.
+			ch, err := d.GetChannel(channel)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("get channel: %v", err)), nil
+			}
+			if ch == nil {
+				if err := d.CreateChannel(channel, workerName); err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("create channel: %v", err)), nil
+				}
+			}
+
+			// Build the claude prompt that joins the channel and starts work.
+			prompt := fmt.Sprintf(
+				`You are %s. Join claude-circle channel %q then do this task: %s
+
+On startup run:
+claude-circle join --channel %s --name %s --role member --priority 10
+Then begin work. Send progress updates via:
+claude-circle send --channel %s --name %s --body "your update"`,
+				workerName, channel, task,
+				channel, workerName,
+				channel, workerName,
+			)
+
+			sessionName := fmt.Sprintf("cc-%s", workerName)
+
+			// Launch in tmux.
+			cmd := exec.Command("tmux", "new-session", "-d", "-s", sessionName, "-c", workdir,
+				"claude", "--print", "--output-format", "text", "-p", prompt,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("tmux: %v\n%s", err, string(out))), nil
+			}
+
+			return mcp.NewToolResultText(fmt.Sprintf(
+				"Worker %q spawned in tmux session %q on channel %q\nworkdir: %s",
+				workerName, sessionName, channel, workdir,
+			)), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// check_workers
+// ---------------------------------------------------------------------------
+
+func checkWorkersTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("check_workers",
+		mcp.WithDescription("Receive all unread messages for a caller across all channels"),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Caller's instance name")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			name, err := req.RequireString("name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			allMsgs, err := d.RecvAll(name)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("recv all: %v", err)), nil
+			}
+
+			if len(allMsgs) == 0 {
+				return mcp.NewToolResultText("No new messages."), nil
+			}
+
+			var sb strings.Builder
+			for ch, msgs := range allMsgs {
+				fmt.Fprintf(&sb, "## #%s\n", ch)
+				for _, m := range msgs {
+					fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
+				}
+				sb.WriteString("\n")
+			}
+			return mcp.NewToolResultText(sb.String()), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// send_message
+// ---------------------------------------------------------------------------
+
+func sendMessageTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("send_message",
+		mcp.WithDescription("Send a message to a channel"),
+		mcp.WithString("channel", mcp.Required(), mcp.Description("Channel name")),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Sender's instance name")),
+		mcp.WithString("body", mcp.Required(), mcp.Description("Message body")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channel, err := req.RequireString("channel")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			name, err := req.RequireString("name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			body, err := req.RequireString("body")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			if err := d.Send(channel, name, body); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("send: %v", err)), nil
+			}
+			return mcp.NewToolResultText("Message sent."), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// recv_messages
+// ---------------------------------------------------------------------------
+
+func recvMessagesTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("recv_messages",
+		mcp.WithDescription("Receive unread messages from one or all channels"),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Receiver's instance name")),
+		mcp.WithString("channel", mcp.Description("Specific channel (omit for all channels)")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			name, err := req.RequireString("name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			channel := req.GetString("channel", "")
+
+			if channel != "" {
+				msgs, err := d.Recv(channel, name)
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("recv: %v", err)), nil
+				}
+				if len(msgs) == 0 {
+					return mcp.NewToolResultText("No new messages."), nil
+				}
+				var sb strings.Builder
+				for _, m := range msgs {
+					fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
+				}
+				return mcp.NewToolResultText(sb.String()), nil
+			}
+
+			allMsgs, err := d.RecvAll(name)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("recv all: %v", err)), nil
+			}
+			if len(allMsgs) == 0 {
+				return mcp.NewToolResultText("No new messages."), nil
+			}
+
+			var sb strings.Builder
+			for ch, msgs := range allMsgs {
+				fmt.Fprintf(&sb, "## #%s\n", ch)
+				for _, m := range msgs {
+					fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
+				}
+				sb.WriteString("\n")
+			}
+			return mcp.NewToolResultText(sb.String()), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// list_channels
+// ---------------------------------------------------------------------------
+
+func listChannelsTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("list_channels",
+		mcp.WithDescription("List all channels with member counts"),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channels, err := d.ListChannels()
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("list channels: %v", err)), nil
+			}
+
+			if len(channels) == 0 {
+				return mcp.NewToolResultText("No channels."), nil
+			}
+
+			var sb strings.Builder
+			for _, ch := range channels {
+				members, err := d.GetMembers(ch.Name)
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("get members of %q: %v", ch.Name, err)), nil
+				}
+				fmt.Fprintf(&sb, "- **%s** (owner: %s, members: %d)\n", ch.Name, ch.CreatedBy, len(members))
+			}
+			return mcp.NewToolResultText(sb.String()), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// list_members
+// ---------------------------------------------------------------------------
+
+func listMembersTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("list_members",
+		mcp.WithDescription("List members of a channel"),
+		mcp.WithString("channel", mcp.Required(), mcp.Description("Channel name")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channel, err := req.RequireString("channel")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			members, err := d.GetMembers(channel)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("get members: %v", err)), nil
+			}
+
+			if len(members) == 0 {
+				return mcp.NewToolResultText("No members."), nil
+			}
+
+			var sb strings.Builder
+			for _, m := range members {
+				fmt.Fprintf(&sb, "- **%s** (role: %s, priority: %d)\n", m.InstanceName, m.Role, m.Priority)
+			}
+			return mcp.NewToolResultText(sb.String()), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// cleanup_channels
+// ---------------------------------------------------------------------------
+
+func cleanupChannelsTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("cleanup_channels",
+		mcp.WithDescription("Delete all channels with 0 members"),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channels, err := d.ListChannels()
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("list channels: %v", err)), nil
+			}
+
+			var deleted []string
+			for _, ch := range channels {
+				members, err := d.GetMembers(ch.Name)
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("get members of %q: %v", ch.Name, err)), nil
+				}
+				if len(members) == 0 {
+					if err := d.DeleteChannel(ch.Name); err != nil {
+						return mcp.NewToolResultError(fmt.Sprintf("delete %q: %v", ch.Name, err)), nil
+					}
+					deleted = append(deleted, ch.Name)
+				}
+			}
+
+			if len(deleted) == 0 {
+				return mcp.NewToolResultText("No empty channels to clean up."), nil
+			}
+			return mcp.NewToolResultText(fmt.Sprintf("Deleted %d channel(s): %s", len(deleted), strings.Join(deleted, ", "))), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// delete_channel
+// ---------------------------------------------------------------------------
+
+func deleteChannelTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("delete_channel",
+		mcp.WithDescription("Delete a specific empty channel"),
+		mcp.WithString("channel", mcp.Required(), mcp.Description("Channel name to delete")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			channel, err := req.RequireString("channel")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			members, err := d.GetMembers(channel)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("get members: %v", err)), nil
+			}
+			if len(members) > 0 {
+				return mcp.NewToolResultError(fmt.Sprintf("channel %q has %d member(s) — cannot delete", channel, len(members))), nil
+			}
+
+			if err := d.DeleteChannel(channel); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("delete channel: %v", err)), nil
+			}
+			return mcp.NewToolResultText(fmt.Sprintf("Channel %q deleted.", channel)), nil
+		},
+	}
+}

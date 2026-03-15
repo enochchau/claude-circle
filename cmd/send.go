@@ -2,9 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
-	"github.com/enochchau/claude-circle/db"
 	"github.com/spf13/cobra"
 )
 
@@ -16,38 +14,27 @@ var sendCmd = &cobra.Command{
 		name, _ := cmd.Flags().GetString("name")
 		body, _ := cmd.Flags().GetString("body")
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
-		// Validate channel exists.
 		ch, err := d.GetChannel(channel)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 		if ch == nil {
-			fmt.Fprintf(os.Stderr, "Error: channel #%s does not exist\n", channel)
-			os.Exit(1)
+			fatalf("Error: channel #%s does not exist", channel)
 		}
 
-		// Validate sender is a member.
 		member, err := d.GetMember(channel, name)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 		if member == nil {
-			fmt.Fprintf(os.Stderr, "%s is not a member of #%s\n", name, channel)
-			os.Exit(1)
+			fatalf("%s is not a member of #%s", name, channel)
 		}
 
 		if err := d.Send(channel, name, body); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		fmt.Printf("Message sent to #%s\n", channel)

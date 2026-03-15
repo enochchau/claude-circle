@@ -22,27 +22,19 @@ var channelCreateCmd = &cobra.Command{
 		callerName, _ := cmd.Flags().GetString("name")
 		sessionID, _ := cmd.Flags().GetString("session-id")
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
 		if err := d.CreateChannel(channelName, callerName); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
-		// Creator automatically joins as owner.
 		cwd, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error getting working directory:", err)
-			os.Exit(1)
+			fatal(err)
 		}
-		if err := d.Join(channelName, callerName, sessionID, "owner", 100, cwd, ""); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		if err := d.Join(channelName, callerName, sessionID, "owner", db.PriorityOwner, cwd, ""); err != nil {
+			fatal(err)
 		}
 
 		fmt.Printf("Channel #%s created\n", channelName)
@@ -53,17 +45,12 @@ var channelListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all channels",
 	Run: func(cmd *cobra.Command, args []string) {
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
 		channels, err := d.ListChannels()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		if len(channels) == 0 {
@@ -74,8 +61,7 @@ var channelListCmd = &cobra.Command{
 		for _, ch := range channels {
 			members, err := d.GetMembers(ch.Name)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+				fatal(err)
 			}
 			fmt.Printf("#%-20s creator=%-15s members=%d\n", ch.Name, ch.CreatedBy, len(members))
 		}

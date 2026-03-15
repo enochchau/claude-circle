@@ -231,19 +231,7 @@ func (d *DB) GetMembers(channelName string) ([]Member, error) {
 		return nil, fmt.Errorf("get members of %q: %w", channelName, err)
 	}
 	defer rows.Close()
-
-	var members []Member
-	for rows.Next() {
-		var m Member
-		var cwd, task sql.NullString
-		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt); err != nil {
-			return nil, fmt.Errorf("scan member: %w", err)
-		}
-		m.Cwd = cwd.String
-		m.Task = task.String
-		members = append(members, m)
-	}
-	return members, rows.Err()
+	return scanMembers(rows)
 }
 
 // GetMember returns a single member record, or nil if not found.
@@ -280,19 +268,7 @@ func (d *DB) GetMemberships(instanceName string) ([]Member, error) {
 		return nil, fmt.Errorf("get memberships for %q: %w", instanceName, err)
 	}
 	defer rows.Close()
-
-	var members []Member
-	for rows.Next() {
-		var m Member
-		var cwd, task sql.NullString
-		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt); err != nil {
-			return nil, fmt.Errorf("scan membership: %w", err)
-		}
-		m.Cwd = cwd.String
-		m.Task = task.String
-		members = append(members, m)
-	}
-	return members, rows.Err()
+	return scanMembers(rows)
 }
 
 // Promote changes a member's role and updates priority accordingly.
@@ -480,6 +456,22 @@ func (d *DB) DeleteChannel(name string) error {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// scanMembers iterates rows and returns a slice of Member values.
+func scanMembers(rows *sql.Rows) ([]Member, error) {
+	var members []Member
+	for rows.Next() {
+		var m Member
+		var cwd, task sql.NullString
+		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt); err != nil {
+			return nil, fmt.Errorf("scan member: %w", err)
+		}
+		m.Cwd = cwd.String
+		m.Task = task.String
+		members = append(members, m)
+	}
+	return members, rows.Err()
+}
 
 func rolePriority(role string) (int, error) {
 	switch role {

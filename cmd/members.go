@@ -2,9 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
-	"github.com/enochchau/claude-circle/db"
 	"github.com/spf13/cobra"
 )
 
@@ -14,17 +12,12 @@ var membersCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		channel, _ := cmd.Flags().GetString("channel")
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
 		members, err := d.GetMembers(channel)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		if len(members) == 0 {

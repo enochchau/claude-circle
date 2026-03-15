@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -17,30 +16,24 @@ var recvCmd = &cobra.Command{
 		name, _ := cmd.Flags().GetString("name")
 		channel, _ := cmd.Flags().GetString("channel")
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
-		// Collect messages per channel.
-		channelMessages := make(map[string][]db.Message)
+		var channelMessages map[string][]db.Message
 
 		if channel != "" {
 			msgs, err := d.Recv(channel, name)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+				fatal(err)
 			}
 			if len(msgs) > 0 {
-				channelMessages[channel] = msgs
+				channelMessages = map[string][]db.Message{channel: msgs}
 			}
 		} else {
+			var err error
 			channelMessages, err = d.RecvAll(name)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+				fatal(err)
 			}
 		}
 
@@ -62,8 +55,7 @@ var recvCmd = &cobra.Command{
 
 			members, err := d.GetMembers(ch)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+				fatal(err)
 			}
 
 			// Find caller's membership.

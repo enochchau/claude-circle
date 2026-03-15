@@ -13,6 +13,19 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
+// formatChannelMessages formats a map of channel->messages into a markdown string.
+func formatChannelMessages(allMsgs map[string][]db.Message) string {
+	var sb strings.Builder
+	for ch, msgs := range allMsgs {
+		fmt.Fprintf(&sb, "## #%s\n", ch)
+		for _, m := range msgs {
+			fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
 func main() {
 	d, err := db.Open()
 	if err != nil {
@@ -152,15 +165,7 @@ func checkWorkersTool(d *db.DB) server.ServerTool {
 				return mcp.NewToolResultText("No new messages."), nil
 			}
 
-			var sb strings.Builder
-			for ch, msgs := range allMsgs {
-				fmt.Fprintf(&sb, "## #%s\n", ch)
-				for _, m := range msgs {
-					fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
-				}
-				sb.WriteString("\n")
-			}
-			return mcp.NewToolResultText(sb.String()), nil
+			return mcp.NewToolResultText(formatChannelMessages(allMsgs)), nil
 		},
 	}
 }
@@ -244,15 +249,7 @@ func recvMessagesTool(d *db.DB) server.ServerTool {
 				return mcp.NewToolResultText("No new messages."), nil
 			}
 
-			var sb strings.Builder
-			for ch, msgs := range allMsgs {
-				fmt.Fprintf(&sb, "## #%s\n", ch)
-				for _, m := range msgs {
-					fmt.Fprintf(&sb, "**%s**: %s\n", m.FromName, m.Body)
-				}
-				sb.WriteString("\n")
-			}
-			return mcp.NewToolResultText(sb.String()), nil
+			return mcp.NewToolResultText(formatChannelMessages(allMsgs)), nil
 		},
 	}
 }

@@ -2,9 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
-	"github.com/enochchau/claude-circle/db"
 	"github.com/spf13/cobra"
 )
 
@@ -17,26 +15,19 @@ var promoteCmd = &cobra.Command{
 		targetName, _ := cmd.Flags().GetString("target")
 		role, _ := cmd.Flags().GetString("role")
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
 		if _, _, err := checkPermission(d, channel, callerName, targetName, "promote"); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		if role != "moderator" && role != "member" {
-			fmt.Fprintf(os.Stderr, "invalid role %q: must be 'moderator' or 'member'\n", role)
-			os.Exit(1)
+			fatalf("invalid role %q: must be 'moderator' or 'member'", role)
 		}
 
 		if err := d.Promote(channel, targetName, role); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		fmt.Printf("%s promoted to %s in #%s\n", targetName, role, channel)

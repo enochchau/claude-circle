@@ -2,9 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
-	"github.com/enochchau/claude-circle/db"
 	"github.com/spf13/cobra"
 )
 
@@ -17,25 +15,18 @@ var kickCmd = &cobra.Command{
 		targetName, _ := cmd.Flags().GetString("target")
 
 		if callerName == targetName {
-			fmt.Fprintln(os.Stderr, "you cannot kick yourself")
-			os.Exit(1)
+			fatalf("you cannot kick yourself")
 		}
 
-		d, err := db.Open()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		d := openDB()
 		defer d.Close()
 
 		if _, _, err := checkPermission(d, channel, callerName, targetName, "kick"); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		if err := d.Kick(channel, targetName); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fatal(err)
 		}
 
 		fmt.Printf("%s kicked from #%s\n", targetName, channel)

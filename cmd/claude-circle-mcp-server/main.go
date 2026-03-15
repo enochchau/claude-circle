@@ -78,6 +78,7 @@ func main() {
 		cleanupStaleMembersTool(d),
 		deleteChannelTool(d),
 		nudgeWorkerTool(),
+		workerStatusTool(),
 	)
 
 	if err := server.ServeStdio(s); err != nil {
@@ -597,6 +598,64 @@ func nudgeWorkerTool() server.ServerTool {
 			}
 
 			return mcp.NewToolResultText(fmt.Sprintf("Nudged worker %q in session %q.", workerName, sessionName)), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// worker_status
+// ---------------------------------------------------------------------------
+
+func workerStatusTool() server.ServerTool {
+	tool := mcp.NewTool("worker_status",
+		mcp.WithDescription("Get the tmux pane output of claude-circle workers. Shows last 30 lines for a specific worker, or lists all cc-* sessions with a preview."),
+		mcp.WithString("worker_name", mcp.Description("Worker name (without cc- prefix). If omitted, lists all cc-* sessions.")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			workerName := req.GetString("worker_name", "")
+
+			if workerName != "" {
+				session := fmt.Sprintf("cc-%s", workerName)
+				out, err := exec.Command("tmux", "capture-pane", "-t", session, "-p", "-S", "-30").Output()
+				if err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("failed to capture pane for session %q: %v", session, err)), nil
+				}
+				return mcp.NewToolResultText(fmt.Sprintf("## %s (last 30 lines)\n```\n%s```\n", session, string(out))), nil
+			}
+
+			// List all cc-* tmux sessions.
+			out, err := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("failed to list tmux sessions: %v (is tmux running?)", err)), nil
+			}
+
+			var sb strings.Builder
+			sessions := strings.Split(strings.TrimSpace(string(out)), "\n")
+			found := false
+			for _, s := range sessions {
+				s = strings.TrimSpace(s)
+				if !strings.HasPrefix(s, "cc-") {
+					continue
+				}
+				found = true
+				preview, err := exec.Command("tmux", "capture-pane", "-t", s, "-p", "-S", "-5").Output()
+				if err != nil {
+					fmt.Fprintf(&sb, "## %s\n_failed to capture pane: %v_\n\n", s, err)
+					continue
+				}
+				// Trim trailing blank lines from preview.
+				lines := strings.TrimRight(string(preview), "\n\t ")
+				fmt.Fprintf(&sb, "## %s\n```\n%s\n```\n\n", s, lines)
+			}
+
+			if !found {
+				return mcp.NewToolResultText("No cc-* tmux sessions found."), nil
+			}
+
+			return mcp.NewToolResultText(sb.String()), nil
 		},
 	}
 }

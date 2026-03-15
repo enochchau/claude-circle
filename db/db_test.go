@@ -120,12 +120,12 @@ func TestGetChannel(t *testing.T) {
 // Members
 // ---------------------------------------------------------------------------
 
-func TestJoin(t *testing.T) {
+func TestAddMember(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
 
-	if err := d.Join("dev", "bob", "sess1", "/home/bob", "do stuff"); err != nil {
-		t.Fatalf("Join: %v", err)
+	if err := d.AddMember("dev", "bob", "sess1", "member", PriorityMember, "/home/bob", "do stuff"); err != nil {
+		t.Fatalf("AddMember: %v", err)
 	}
 
 	m, _ := d.GetMember("dev", "bob")
@@ -133,66 +133,28 @@ func TestJoin(t *testing.T) {
 		t.Fatalf("expected member/10, got %s/%d", m.Role, m.Priority)
 	}
 
-	// Joining again should update session/cwd/task but keep role as member.
-	if err := d.Join("dev", "bob", "sess2", "/home/bob/new", "new task"); err != nil {
-		t.Fatalf("Join upsert: %v", err)
+	// Upsert should update fields.
+	if err := d.AddMember("dev", "bob", "sess2", "member", PriorityMember, "/home/bob/new", "new task"); err != nil {
+		t.Fatalf("AddMember upsert: %v", err)
 	}
 
 	m, _ = d.GetMember("dev", "bob")
 	if m.SessionID != "sess2" || m.Cwd != "/home/bob/new" || m.Task != "new task" {
 		t.Fatalf("upsert did not update: %+v", m)
 	}
-	if m.Role != "member" || m.Priority != PriorityMember {
-		t.Fatalf("join should not change role: got %s/%d", m.Role, m.Priority)
-	}
 }
 
-func TestJoinDoesNotDowngradeOwner(t *testing.T) {
+func TestAddMemberOwner(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.AddOwner("dev", "alice", "s1", "/a")
 
-	// Re-joining as member should not downgrade owner.
-	if err := d.Join("dev", "alice", "s2", "/a/new", "some task"); err != nil {
-		t.Fatalf("Join: %v", err)
+	if err := d.AddMember("dev", "alice", "s1", "owner", PriorityOwner, "/a", ""); err != nil {
+		t.Fatalf("AddMember owner: %v", err)
 	}
 
 	m, _ := d.GetMember("dev", "alice")
 	if m.Role != "owner" || m.Priority != PriorityOwner {
 		t.Fatalf("expected owner/100, got %s/%d", m.Role, m.Priority)
-	}
-	// Non-role fields should be updated.
-	if m.SessionID != "s2" || m.Cwd != "/a/new" || m.Task != "some task" {
-		t.Fatalf("non-role fields not updated: %+v", m)
-	}
-}
-
-func TestAddOwner(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("dev", "alice")
-
-	if err := d.AddOwner("dev", "alice", "s1", "/a"); err != nil {
-		t.Fatalf("AddOwner: %v", err)
-	}
-
-	m, _ := d.GetMember("dev", "alice")
-	if m.Role != "owner" || m.Priority != PriorityOwner {
-		t.Fatalf("expected owner/100, got %s/%d", m.Role, m.Priority)
-	}
-}
-
-func TestLeave(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "", "")
-
-	if err := d.Leave("dev", "bob"); err != nil {
-		t.Fatalf("Leave: %v", err)
-	}
-
-	m, _ := d.GetMember("dev", "bob")
-	if m != nil {
-		t.Fatal("expected member to be removed")
 	}
 }
 
@@ -200,24 +162,25 @@ func TestLeaveAll(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "", "")
-	d.Join("ch2", "bob", "s1", "", "")
+	d.AddMember("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.AddMember("ch2", "bob", "s1", "member", PriorityMember, "", "")
 
 	if err := d.LeaveAll("bob"); err != nil {
 		t.Fatalf("LeaveAll: %v", err)
 	}
 
-	memberships, _ := d.GetMemberships("bob")
-	if len(memberships) != 0 {
-		t.Fatalf("expected 0 memberships, got %d", len(memberships))
+	m1, _ := d.GetMember("ch1", "bob")
+	m2, _ := d.GetMember("ch2", "bob")
+	if m1 != nil || m2 != nil {
+		t.Fatal("expected bob to be removed from all channels")
 	}
 }
 
 func TestGetMembers(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.AddOwner("dev", "alice", "s1", "/a")
-	d.Join("dev", "bob", "s2", "/b", "")
+	d.AddMember("dev", "alice", "s1", "owner", PriorityOwner, "/a", "")
+	d.AddMember("dev", "bob", "s2", "member", PriorityMember, "/b", "")
 	d.addMember("dev", "carol", "s3", "moderator", PriorityModerator, "/c", "")
 
 	members, err := d.GetMembers("dev")
@@ -247,7 +210,7 @@ func TestGetMember(t *testing.T) {
 		t.Fatal("expected nil for missing member")
 	}
 
-	d.Join("dev", "bob", "s1", "/bob", "")
+	d.AddMember("dev", "bob", "s1", "member", PriorityMember, "/bob", "")
 	m, err = d.GetMember("dev", "bob")
 	if err != nil {
 		t.Fatalf("GetMember: %v", err)
@@ -261,9 +224,9 @@ func TestGetAllMembers(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "", "")
-	d.Join("ch2", "bob", "s1", "", "")
-	d.Join("ch1", "carol", "s2", "", "")
+	d.AddMember("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.AddMember("ch2", "bob", "s1", "member", PriorityMember, "", "")
+	d.AddMember("ch1", "carol", "s2", "member", PriorityMember, "", "")
 
 	members, err := d.GetAllMembers()
 	if err != nil {
@@ -295,67 +258,6 @@ func TestGetAllMembers(t *testing.T) {
 	}
 }
 
-func TestGetMemberships(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("ch1", "alice")
-	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "", "")
-	d.Join("ch2", "bob", "s1", "", "")
-
-	memberships, err := d.GetMemberships("bob")
-	if err != nil {
-		t.Fatalf("GetMemberships: %v", err)
-	}
-	if len(memberships) != 2 {
-		t.Fatalf("expected 2 memberships, got %d", len(memberships))
-	}
-}
-
-func TestPromote(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "", "")
-
-	if err := d.Promote("dev", "bob", "moderator"); err != nil {
-		t.Fatalf("Promote: %v", err)
-	}
-
-	m, _ := d.GetMember("dev", "bob")
-	if m.Role != "moderator" || m.Priority != PriorityModerator {
-		t.Fatalf("expected moderator/50, got %s/%d", m.Role, m.Priority)
-	}
-
-	// Invalid role.
-	if err := d.Promote("dev", "bob", "superadmin"); err == nil {
-		t.Fatal("expected error for invalid role")
-	}
-
-	// Non-existent member.
-	if err := d.Promote("dev", "nobody", "moderator"); err == nil {
-		t.Fatal("expected error for missing member")
-	}
-}
-
-func TestKick(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "", "")
-
-	if err := d.Kick("dev", "bob"); err != nil {
-		t.Fatalf("Kick: %v", err)
-	}
-
-	m, _ := d.GetMember("dev", "bob")
-	if m != nil {
-		t.Fatal("expected member to be removed after kick")
-	}
-
-	// Kicking non-existent member should error.
-	if err := d.Kick("dev", "nobody"); err == nil {
-		t.Fatal("expected error kicking missing member")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------
@@ -363,8 +265,8 @@ func TestKick(t *testing.T) {
 func TestSendAndRecv(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.AddOwner("dev", "alice", "s1", "")
-	d.Join("dev", "bob", "s2", "", "")
+	d.AddMember("dev", "alice", "s1", "owner", PriorityOwner, "", "")
+	d.AddMember("dev", "bob", "s2", "member", PriorityMember, "", "")
 
 	// Send messages.
 	d.Send("dev", "alice", "hello")
@@ -409,8 +311,8 @@ func TestRecvAll(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "", "")
-	d.Join("ch2", "bob", "s1", "", "")
+	d.AddMember("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.AddMember("ch2", "bob", "s1", "member", PriorityMember, "", "")
 
 	d.Send("ch1", "alice", "msg in ch1")
 	d.Send("ch2", "alice", "msg in ch2")
@@ -460,8 +362,8 @@ func TestDeleteChannel(t *testing.T) {
 
 	// Setup: channel with members, messages, and read cursors.
 	d.CreateChannel("dev", "alice")
-	d.AddOwner("dev", "alice", "s1", "/a")
-	d.Join("dev", "bob", "s2", "/b", "")
+	d.AddMember("dev", "alice", "s1", "owner", PriorityOwner, "/a", "")
+	d.AddMember("dev", "bob", "s2", "member", PriorityMember, "/b", "")
 	d.Send("dev", "alice", "hello")
 	d.Send("dev", "bob", "world")
 	d.Recv("dev", "bob") // creates a read cursor
@@ -512,7 +414,7 @@ func TestDeleteChannelIfEmpty(t *testing.T) {
 
 	// Channel with members should not be deletable.
 	d.CreateChannel("dev2", "alice")
-	d.Join("dev2", "bob", "s1", "", "")
+	d.AddMember("dev2", "bob", "s1", "member", PriorityMember, "", "")
 	if err := d.DeleteChannelIfEmpty("dev2"); err == nil {
 		t.Fatal("expected error deleting non-empty channel")
 	}
@@ -524,51 +426,16 @@ func TestDeleteChannelIfEmpty(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-func TestRolePriority(t *testing.T) {
-	tests := []struct {
-		role     string
-		priority int
-		wantErr  bool
-	}{
-		{"owner", PriorityOwner, false},
-		{"moderator", PriorityModerator, false},
-		{"member", PriorityMember, false},
-		{"admin", 0, true},
-		{"", 0, true},
-	}
-
-	for _, tt := range tests {
-		p, err := rolePriority(tt.role)
-		if tt.wantErr {
-			if err == nil {
-				t.Errorf("rolePriority(%q): expected error", tt.role)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("rolePriority(%q): %v", tt.role, err)
-			continue
-		}
-		if p != tt.priority {
-			t.Errorf("rolePriority(%q) = %d, want %d", tt.role, p, tt.priority)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Edge cases
 // ---------------------------------------------------------------------------
 
-func TestJoinNullCwd(t *testing.T) {
+func TestAddMemberNullCwd(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
 
-	// Join with empty cwd — should store as empty string, not cause NULL scan issues.
-	if err := d.Join("dev", "bob", "s1", "", ""); err != nil {
-		t.Fatalf("Join with empty cwd: %v", err)
+	// AddMember with empty cwd — should store as empty string, not cause NULL scan issues.
+	if err := d.AddMember("dev", "bob", "s1", "member", PriorityMember, "", ""); err != nil {
+		t.Fatalf("AddMember with empty cwd: %v", err)
 	}
 
 	m, err := d.GetMember("dev", "bob")
@@ -591,15 +458,5 @@ func TestRecvNoMessages(t *testing.T) {
 	}
 	if len(msgs) != 0 {
 		t.Fatalf("expected 0 messages, got %d", len(msgs))
-	}
-}
-
-func TestLeaveNonexistent(t *testing.T) {
-	d := openTestDB(t)
-	d.CreateChannel("dev", "alice")
-
-	// Leave when not a member should not error (DELETE affects 0 rows).
-	if err := d.Leave("dev", "nobody"); err != nil {
-		t.Fatalf("Leave non-member: %v", err)
 	}
 }

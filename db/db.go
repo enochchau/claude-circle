@@ -177,32 +177,7 @@ func (d *DB) GetChannel(name string) (*Channel, error) {
 // Members
 // ---------------------------------------------------------------------------
 
-// Join adds an instance to a channel as a "member". If already a member with a
-// higher role (owner/moderator), only non-role fields are updated.
-// Use addMember for internal joins that need to set arbitrary roles (e.g. owner).
-func (d *DB) Join(channelName, instanceName, sessionID string, cwd string, task string) error {
-	// Don't allow re-join to downgrade an existing owner/moderator.
-	existing, err := d.GetMember(channelName, instanceName)
-	if err != nil {
-		return fmt.Errorf("check existing membership: %w", err)
-	}
-	if existing != nil && (existing.Role == "owner" || existing.Role == "moderator") {
-		// Update non-role fields only.
-		_, err := d.conn.Exec(`
-			UPDATE members SET session_id = ?, cwd = ?, task = ?
-			WHERE channel_name = ? AND instance_name = ?
-		`, sessionID, cwd, task, channelName, instanceName)
-		if err != nil {
-			return fmt.Errorf("update %q in %q: %w", instanceName, channelName, err)
-		}
-		return nil
-	}
-
-	return d.addMember(channelName, instanceName, sessionID, "member", PriorityMember, cwd, task)
-}
-
 // addMember is an internal method that inserts or updates a member with any role.
-// Used by CreateChannel (owner) and Promote.
 func (d *DB) addMember(channelName, instanceName, sessionID, role string, priority int, cwd string, task string) error {
 	_, err := d.conn.Exec(`
 		INSERT INTO members (channel_name, instance_name, session_id, role, priority, cwd, task)
@@ -220,27 +195,9 @@ func (d *DB) addMember(channelName, instanceName, sessionID, role string, priori
 	return nil
 }
 
-// AddOwner adds an instance to a channel as the owner. This should only be
-// called during channel creation.
-func (d *DB) AddOwner(channelName, instanceName, sessionID, cwd string) error {
-	return d.addMember(channelName, instanceName, sessionID, "owner", PriorityOwner, cwd, "")
-}
-
 // AddMember adds an instance to a channel with the specified role and priority.
 func (d *DB) AddMember(channelName, instanceName, sessionID, role string, priority int, cwd, task string) error {
 	return d.addMember(channelName, instanceName, sessionID, role, priority, cwd, task)
-}
-
-// Leave removes an instance from a channel.
-func (d *DB) Leave(channelName, instanceName string) error {
-	_, err := d.conn.Exec(
-		"DELETE FROM members WHERE channel_name = ? AND instance_name = ?",
-		channelName, instanceName,
-	)
-	if err != nil {
-		return fmt.Errorf("leave %q from %q: %w", instanceName, channelName, err)
-	}
-	return nil
 }
 
 // LeaveAll removes an instance from all channels.
@@ -304,65 +261,6 @@ func (d *DB) GetAllMembers() ([]Member, error) {
 	}
 	defer rows.Close()
 	return scanMembers(rows)
-}
-
-// GetMemberships returns all channels an instance belongs to.
-func (d *DB) GetMemberships(instanceName string) ([]Member, error) {
-	rows, err := d.conn.Query(`
-		SELECT channel_name, instance_name, session_id, role, priority, cwd, task, joined_at
-		FROM members
-		WHERE instance_name = ?
-		ORDER BY joined_at
-	`, instanceName)
-	if err != nil {
-		return nil, fmt.Errorf("get memberships for %q: %w", instanceName, err)
-	}
-	defer rows.Close()
-	return scanMembers(rows)
-}
-
-// Promote changes a member's role and updates priority accordingly.
-// Role priority: owner=100, moderator=50, member=10.
-func (d *DB) Promote(channelName, instanceName, newRole string) error {
-	priority, err := rolePriority(newRole)
-	if err != nil {
-		return err
-	}
-
-	res, err := d.conn.Exec(`
-		UPDATE members SET role = ?, priority = ?
-		WHERE channel_name = ? AND instance_name = ?
-	`, newRole, priority, channelName, instanceName)
-	if err != nil {
-		return fmt.Errorf("promote %q in %q: %w", instanceName, channelName, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("rows affected for promote %q in %q: %w", instanceName, channelName, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("member %q not found in channel %q", instanceName, channelName)
-	}
-	return nil
-}
-
-// Kick removes a member from a channel (alias for Leave with existence check).
-func (d *DB) Kick(channelName, instanceName string) error {
-	res, err := d.conn.Exec(
-		"DELETE FROM members WHERE channel_name = ? AND instance_name = ?",
-		channelName, instanceName,
-	)
-	if err != nil {
-		return fmt.Errorf("kick %q from %q: %w", instanceName, channelName, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("rows affected for kick %q from %q: %w", instanceName, channelName, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("member %q not found in channel %q", instanceName, channelName)
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -625,17 +523,4 @@ func scanMembers(rows *sql.Rows) ([]Member, error) {
 		members = append(members, m)
 	}
 	return members, rows.Err()
-}
-
-func rolePriority(role string) (int, error) {
-	switch role {
-	case "owner":
-		return PriorityOwner, nil
-	case "moderator":
-		return PriorityModerator, nil
-	case "member":
-		return PriorityMember, nil
-	default:
-		return 0, fmt.Errorf("invalid role %q: must be owner, moderator, or member", role)
-	}
 }

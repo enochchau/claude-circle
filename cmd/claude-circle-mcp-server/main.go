@@ -130,6 +130,11 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 				}
 			}
 
+			// Add the worker to the channel as a member.
+			if err := d.AddMember(channel, workerName, "", "member", db.PriorityMember, workdir, task); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("add worker to channel: %v", err)), nil
+			}
+
 			// Build the claude prompt that joins the channel and starts work.
 			prompt := fmt.Sprintf(
 				`You are %s. You are on claude-circle channel %q. Do this task: %s

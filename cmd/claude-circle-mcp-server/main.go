@@ -75,6 +75,7 @@ func main() {
 		listMembersTool(d),
 		cleanupChannelsTool(d),
 		deleteChannelTool(d),
+		nudgeWorkerTool(),
 	)
 
 	if err := server.ServeStdio(s); err != nil {
@@ -440,6 +441,47 @@ func deleteChannelTool(d *db.DB) server.ServerTool {
 				return mcp.NewToolResultError(fmt.Sprintf("delete channel: %v", err)), nil
 			}
 			return mcp.NewToolResultText(fmt.Sprintf("Channel %q deleted.", channel)), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// nudge_worker
+// ---------------------------------------------------------------------------
+
+func nudgeWorkerTool() server.ServerTool {
+	tool := mcp.NewTool("nudge_worker",
+		mcp.WithDescription("Send a message to a worker's tmux session via send-keys"),
+		mcp.WithString("worker_name", mcp.Required(), mcp.Description("Name of the worker (session will be cc-<worker_name>)")),
+		mcp.WithString("message", mcp.Required(), mcp.Description("Message to send to the worker's tmux session")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			workerName, err := req.RequireString("worker_name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			message, err := req.RequireString("message")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			sessionName := fmt.Sprintf("cc-%s", workerName)
+
+			// Verify the tmux session exists.
+			if err := exec.Command("tmux", "has-session", "-t", sessionName).Run(); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("tmux session %q does not exist", sessionName)), nil
+			}
+
+			// Send the message followed by Enter.
+			sendCmd := exec.Command("tmux", "send-keys", "-t", sessionName, message, "Enter")
+			if out, err := sendCmd.CombinedOutput(); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("tmux send-keys: %v\n%s", err, string(out))), nil
+			}
+
+			return mcp.NewToolResultText(fmt.Sprintf("Nudged worker %q in session %q.", workerName, sessionName)), nil
 		},
 	}
 }

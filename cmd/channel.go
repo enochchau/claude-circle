@@ -40,7 +40,7 @@ var channelCreateCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "Error getting working directory:", err)
 			os.Exit(1)
 		}
-		if err := d.Join(channelName, callerName, sessionID, "owner", 100, cwd); err != nil {
+		if err := d.Join(channelName, callerName, sessionID, "owner", 100, cwd, ""); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

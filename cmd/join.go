@@ -18,6 +18,7 @@ var joinCmd = &cobra.Command{
 		priority, _ := cmd.Flags().GetInt("priority")
 		sessionID, _ := cmd.Flags().GetString("session-id")
 		cwd, _ := cmd.Flags().GetString("cwd")
+		task, _ := cmd.Flags().GetString("task")
 
 		// Default cwd to current working directory
 		if cwd == "" {
@@ -36,7 +37,7 @@ var joinCmd = &cobra.Command{
 		}
 		defer d.Close()
 
-		if err := d.Join(channel, name, sessionID, role, priority, cwd); err != nil {
+		if err := d.Join(channel, name, sessionID, role, priority, cwd, task); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -54,6 +55,7 @@ func init() {
 	joinCmd.Flags().Int("priority", 10, "Priority")
 	joinCmd.Flags().String("session-id", "cli", "Session ID")
 	joinCmd.Flags().String("cwd", "", "Working directory")
+	joinCmd.Flags().String("task", "", "Task description")
 
 	rootCmd.AddCommand(joinCmd)
 }

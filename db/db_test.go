@@ -124,17 +124,17 @@ func TestJoin(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
 
-	if err := d.Join("dev", "bob", "sess1", "member", PriorityMember, "/home/bob"); err != nil {
+	if err := d.Join("dev", "bob", "sess1", "member", PriorityMember, "/home/bob", "do stuff"); err != nil {
 		t.Fatalf("Join: %v", err)
 	}
 
-	// Joining again should upsert (update session/role/priority/cwd).
-	if err := d.Join("dev", "bob", "sess2", "moderator", PriorityModerator, "/home/bob/new"); err != nil {
+	// Joining again should upsert (update session/role/priority/cwd/task).
+	if err := d.Join("dev", "bob", "sess2", "moderator", PriorityModerator, "/home/bob/new", "new task"); err != nil {
 		t.Fatalf("Join upsert: %v", err)
 	}
 
 	m, _ := d.GetMember("dev", "bob")
-	if m.SessionID != "sess2" || m.Role != "moderator" || m.Priority != PriorityModerator || m.Cwd != "/home/bob/new" {
+	if m.SessionID != "sess2" || m.Role != "moderator" || m.Priority != PriorityModerator || m.Cwd != "/home/bob/new" || m.Task != "new task" {
 		t.Fatalf("upsert did not update: %+v", m)
 	}
 }
@@ -142,7 +142,7 @@ func TestJoin(t *testing.T) {
 func TestLeave(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "member", PriorityMember, "")
+	d.Join("dev", "bob", "s1", "member", PriorityMember, "", "")
 
 	if err := d.Leave("dev", "bob"); err != nil {
 		t.Fatalf("Leave: %v", err)
@@ -158,8 +158,8 @@ func TestLeaveAll(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "member", PriorityMember, "")
-	d.Join("ch2", "bob", "s1", "member", PriorityMember, "")
+	d.Join("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.Join("ch2", "bob", "s1", "member", PriorityMember, "", "")
 
 	if err := d.LeaveAll("bob"); err != nil {
 		t.Fatalf("LeaveAll: %v", err)
@@ -174,9 +174,9 @@ func TestLeaveAll(t *testing.T) {
 func TestGetMembers(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "/a")
-	d.Join("dev", "bob", "s2", "member", PriorityMember, "/b")
-	d.Join("dev", "carol", "s3", "moderator", PriorityModerator, "/c")
+	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "/a", "")
+	d.Join("dev", "bob", "s2", "member", PriorityMember, "/b", "")
+	d.Join("dev", "carol", "s3", "moderator", PriorityModerator, "/c", "")
 
 	members, err := d.GetMembers("dev")
 	if err != nil {
@@ -205,7 +205,7 @@ func TestGetMember(t *testing.T) {
 		t.Fatal("expected nil for missing member")
 	}
 
-	d.Join("dev", "bob", "s1", "member", PriorityMember, "/bob")
+	d.Join("dev", "bob", "s1", "member", PriorityMember, "/bob", "")
 	m, err = d.GetMember("dev", "bob")
 	if err != nil {
 		t.Fatalf("GetMember: %v", err)
@@ -219,8 +219,8 @@ func TestGetMemberships(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "member", PriorityMember, "")
-	d.Join("ch2", "bob", "s1", "member", PriorityMember, "")
+	d.Join("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.Join("ch2", "bob", "s1", "member", PriorityMember, "", "")
 
 	memberships, err := d.GetMemberships("bob")
 	if err != nil {
@@ -234,7 +234,7 @@ func TestGetMemberships(t *testing.T) {
 func TestPromote(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "member", PriorityMember, "")
+	d.Join("dev", "bob", "s1", "member", PriorityMember, "", "")
 
 	if err := d.Promote("dev", "bob", "moderator"); err != nil {
 		t.Fatalf("Promote: %v", err)
@@ -259,7 +259,7 @@ func TestPromote(t *testing.T) {
 func TestKick(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "bob", "s1", "member", PriorityMember, "")
+	d.Join("dev", "bob", "s1", "member", PriorityMember, "", "")
 
 	if err := d.Kick("dev", "bob"); err != nil {
 		t.Fatalf("Kick: %v", err)
@@ -283,8 +283,8 @@ func TestKick(t *testing.T) {
 func TestSendAndRecv(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "")
-	d.Join("dev", "bob", "s2", "member", PriorityMember, "")
+	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "", "")
+	d.Join("dev", "bob", "s2", "member", PriorityMember, "", "")
 
 	// Send messages.
 	d.Send("dev", "alice", "hello")
@@ -329,8 +329,8 @@ func TestRecvAll(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
 	d.CreateChannel("ch2", "alice")
-	d.Join("ch1", "bob", "s1", "member", PriorityMember, "")
-	d.Join("ch2", "bob", "s1", "member", PriorityMember, "")
+	d.Join("ch1", "bob", "s1", "member", PriorityMember, "", "")
+	d.Join("ch2", "bob", "s1", "member", PriorityMember, "", "")
 
 	d.Send("ch1", "alice", "msg in ch1")
 	d.Send("ch2", "alice", "msg in ch2")
@@ -380,8 +380,8 @@ func TestDeleteChannel(t *testing.T) {
 
 	// Setup: channel with members, messages, and read cursors.
 	d.CreateChannel("dev", "alice")
-	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "/a")
-	d.Join("dev", "bob", "s2", "member", PriorityMember, "/b")
+	d.Join("dev", "alice", "s1", "owner", PriorityOwner, "/a", "")
+	d.Join("dev", "bob", "s2", "member", PriorityMember, "/b", "")
 	d.Send("dev", "alice", "hello")
 	d.Send("dev", "bob", "world")
 	d.Recv("dev", "bob") // creates a read cursor
@@ -459,7 +459,7 @@ func TestJoinNullCwd(t *testing.T) {
 	d.CreateChannel("dev", "alice")
 
 	// Join with empty cwd — should store as empty string, not cause NULL scan issues.
-	if err := d.Join("dev", "bob", "s1", "member", PriorityMember, ""); err != nil {
+	if err := d.Join("dev", "bob", "s1", "member", PriorityMember, "", ""); err != nil {
 		t.Fatalf("Join with empty cwd: %v", err)
 	}
 

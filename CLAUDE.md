@@ -40,10 +40,10 @@ The CLI is also available for direct use:
 - `claude-circle channel list` — List all channels
 
 ### Membership
-- `claude-circle join --channel <ch> --name <name> [--role member] [--priority 10]` — Join a channel
+- `claude-circle join --channel <ch> --name <name> [--role member] [--priority 10] [--task "description"]` — Join a channel
 - `claude-circle leave --channel <ch> --name <name>` — Leave a channel
 - `claude-circle leave-all --name <name>` — Leave all channels
-- `claude-circle members --channel <ch>` — List channel members
+- `claude-circle members --channel <ch>` — List channel members with their tasks
 
 ### Messaging
 - `claude-circle send --channel <ch> --name <name> --body "message"` — Send a message

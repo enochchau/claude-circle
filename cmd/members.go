@@ -33,11 +33,11 @@ var membersCmd = &cobra.Command{
 		}
 
 		for _, m := range members {
-			cwd := m.Cwd
-			if cwd == "" {
-				cwd = "-"
+			task := m.Task
+			if task == "" {
+				task = "-"
 			}
-			fmt.Printf("%-20s role=%-10s priority=%-5d cwd=%s\n", m.InstanceName, m.Role, m.Priority, cwd)
+			fmt.Printf("%-20s role=%-10s priority=%-5d task=%s\n", m.InstanceName, m.Role, m.Priority, task)
 		}
 	},
 }

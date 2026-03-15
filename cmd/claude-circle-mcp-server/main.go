@@ -97,11 +97,13 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 				`You are %s. Join claude-circle channel %q then do this task: %s
 
 On startup run:
-claude-circle join --channel %s --name %s --role member --priority 10
+claude-circle join --channel %s --name %s --role member --priority 10 --task %q
+Check your peers with: claude-circle members --channel %s
 Then begin work. Send progress updates via:
 claude-circle send --channel %s --name %s --body "your update"`,
 				workerName, channel, task,
-				channel, workerName,
+				channel, workerName, task,
+				channel,
 				channel, workerName,
 			)
 
@@ -318,7 +320,11 @@ func listMembersTool(d *db.DB) server.ServerTool {
 
 			var sb strings.Builder
 			for _, m := range members {
-				fmt.Fprintf(&sb, "- **%s** (role: %s, priority: %d)\n", m.InstanceName, m.Role, m.Priority)
+				task := m.Task
+				if task == "" {
+					task = "no task"
+				}
+				fmt.Fprintf(&sb, "- **%s** (role: %s, priority: %d) — %s\n", m.InstanceName, m.Role, m.Priority, task)
 			}
 			return mcp.NewToolResultText(sb.String()), nil
 		},

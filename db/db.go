@@ -38,6 +38,7 @@ type Member struct {
 	Role         string
 	Priority     int
 	Cwd          string
+	Task         string
 	JoinedAt     time.Time
 }
 
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS members (
     role          TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','moderator','member')),
     priority      INTEGER NOT NULL DEFAULT 10,
     cwd           TEXT,
+    task          TEXT DEFAULT '',
     joined_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (channel_name, instance_name)
 );
@@ -108,6 +110,9 @@ func Open() (*DB, error) {
 		conn.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+
+	// Migration: add task column if it doesn't exist.
+	_, _ = conn.Exec("ALTER TABLE members ADD COLUMN task TEXT DEFAULT ''")
 
 	return &DB{conn: conn}, nil
 }
@@ -173,16 +178,17 @@ func (d *DB) GetChannel(name string) (*Channel, error) {
 // ---------------------------------------------------------------------------
 
 // Join adds an instance to a channel. If already a member, the row is updated.
-func (d *DB) Join(channelName, instanceName, sessionID, role string, priority int, cwd string) error {
+func (d *DB) Join(channelName, instanceName, sessionID, role string, priority int, cwd string, task string) error {
 	_, err := d.conn.Exec(`
-		INSERT INTO members (channel_name, instance_name, session_id, role, priority, cwd)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO members (channel_name, instance_name, session_id, role, priority, cwd, task)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (channel_name, instance_name) DO UPDATE SET
 			session_id = excluded.session_id,
 			role       = excluded.role,
 			priority   = excluded.priority,
-			cwd        = excluded.cwd
-	`, channelName, instanceName, sessionID, role, priority, cwd)
+			cwd        = excluded.cwd,
+			task       = excluded.task
+	`, channelName, instanceName, sessionID, role, priority, cwd, task)
 	if err != nil {
 		return fmt.Errorf("join %q in %q: %w", instanceName, channelName, err)
 	}
@@ -216,7 +222,7 @@ func (d *DB) LeaveAll(instanceName string) error {
 // GetMembers returns all members of a channel ordered by priority descending.
 func (d *DB) GetMembers(channelName string) ([]Member, error) {
 	rows, err := d.conn.Query(`
-		SELECT channel_name, instance_name, session_id, role, priority, cwd, joined_at
+		SELECT channel_name, instance_name, session_id, role, priority, cwd, task, joined_at
 		FROM members
 		WHERE channel_name = ?
 		ORDER BY priority DESC, joined_at
@@ -229,11 +235,12 @@ func (d *DB) GetMembers(channelName string) ([]Member, error) {
 	var members []Member
 	for rows.Next() {
 		var m Member
-		var cwd sql.NullString
-		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &m.JoinedAt); err != nil {
+		var cwd, task sql.NullString
+		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt); err != nil {
 			return nil, fmt.Errorf("scan member: %w", err)
 		}
 		m.Cwd = cwd.String
+		m.Task = task.String
 		members = append(members, m)
 	}
 	return members, rows.Err()
@@ -242,13 +249,13 @@ func (d *DB) GetMembers(channelName string) ([]Member, error) {
 // GetMember returns a single member record, or nil if not found.
 func (d *DB) GetMember(channelName, instanceName string) (*Member, error) {
 	var m Member
-	var cwd sql.NullString
+	var cwd, task sql.NullString
 	err := d.conn.QueryRow(`
-		SELECT channel_name, instance_name, session_id, role, priority, cwd, joined_at
+		SELECT channel_name, instance_name, session_id, role, priority, cwd, task, joined_at
 		FROM members
 		WHERE channel_name = ? AND instance_name = ?
 	`, channelName, instanceName).Scan(
-		&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &m.JoinedAt,
+		&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -257,13 +264,14 @@ func (d *DB) GetMember(channelName, instanceName string) (*Member, error) {
 		return nil, fmt.Errorf("get member %q in %q: %w", instanceName, channelName, err)
 	}
 	m.Cwd = cwd.String
+	m.Task = task.String
 	return &m, nil
 }
 
 // GetMemberships returns all channels an instance belongs to.
 func (d *DB) GetMemberships(instanceName string) ([]Member, error) {
 	rows, err := d.conn.Query(`
-		SELECT channel_name, instance_name, session_id, role, priority, cwd, joined_at
+		SELECT channel_name, instance_name, session_id, role, priority, cwd, task, joined_at
 		FROM members
 		WHERE instance_name = ?
 		ORDER BY joined_at
@@ -276,11 +284,12 @@ func (d *DB) GetMemberships(instanceName string) ([]Member, error) {
 	var members []Member
 	for rows.Next() {
 		var m Member
-		var cwd sql.NullString
-		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &m.JoinedAt); err != nil {
+		var cwd, task sql.NullString
+		if err := rows.Scan(&m.ChannelName, &m.InstanceName, &m.SessionID, &m.Role, &m.Priority, &cwd, &task, &m.JoinedAt); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		m.Cwd = cwd.String
+		m.Task = task.String
 		members = append(members, m)
 	}
 	return members, rows.Err()

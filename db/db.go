@@ -177,8 +177,33 @@ func (d *DB) GetChannel(name string) (*Channel, error) {
 // Members
 // ---------------------------------------------------------------------------
 
-// Join adds an instance to a channel. If already a member, the row is updated.
-func (d *DB) Join(channelName, instanceName, sessionID, role string, priority int, cwd string, task string) error {
+// Join adds an instance to a channel as a "member". If already a member with a
+// higher role (owner/moderator), only non-role fields are updated.
+// Use addMember for internal joins that need to set arbitrary roles (e.g. owner).
+func (d *DB) Join(channelName, instanceName, sessionID string, cwd string, task string) error {
+	// Don't allow re-join to downgrade an existing owner/moderator.
+	existing, err := d.GetMember(channelName, instanceName)
+	if err != nil {
+		return fmt.Errorf("check existing membership: %w", err)
+	}
+	if existing != nil && (existing.Role == "owner" || existing.Role == "moderator") {
+		// Update non-role fields only.
+		_, err := d.conn.Exec(`
+			UPDATE members SET session_id = ?, cwd = ?, task = ?
+			WHERE channel_name = ? AND instance_name = ?
+		`, sessionID, cwd, task, channelName, instanceName)
+		if err != nil {
+			return fmt.Errorf("update %q in %q: %w", instanceName, channelName, err)
+		}
+		return nil
+	}
+
+	return d.addMember(channelName, instanceName, sessionID, "member", PriorityMember, cwd, task)
+}
+
+// addMember is an internal method that inserts or updates a member with any role.
+// Used by CreateChannel (owner) and Promote.
+func (d *DB) addMember(channelName, instanceName, sessionID, role string, priority int, cwd string, task string) error {
 	_, err := d.conn.Exec(`
 		INSERT INTO members (channel_name, instance_name, session_id, role, priority, cwd, task)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -190,9 +215,15 @@ func (d *DB) Join(channelName, instanceName, sessionID, role string, priority in
 			task       = excluded.task
 	`, channelName, instanceName, sessionID, role, priority, cwd, task)
 	if err != nil {
-		return fmt.Errorf("join %q in %q: %w", instanceName, channelName, err)
+		return fmt.Errorf("add member %q in %q: %w", instanceName, channelName, err)
 	}
 	return nil
+}
+
+// AddOwner adds an instance to a channel as the owner. This should only be
+// called during channel creation.
+func (d *DB) AddOwner(channelName, instanceName, sessionID, cwd string) error {
+	return d.addMember(channelName, instanceName, sessionID, "owner", PriorityOwner, cwd, "")
 }
 
 // Leave removes an instance from a channel.
@@ -398,30 +429,123 @@ func (d *DB) Recv(channelName, instanceName string) ([]Message, error) {
 	return messages, nil
 }
 
-// RecvAll reads unread messages across all channels the instance belongs to.
-// Returns a map of channel name to messages.
+// RecvAll reads unread messages across all channels the instance belongs to
+// in a single atomic transaction. Returns a map of channel name to messages.
 func (d *DB) RecvAll(instanceName string) (map[string][]Message, error) {
-	memberships, err := d.GetMemberships(instanceName)
+	tx, err := d.conn.Begin()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin recv-all tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Query memberships inside the transaction for consistency.
+	rows, err := tx.Query(`
+		SELECT channel_name FROM members
+		WHERE instance_name = ?
+		ORDER BY joined_at
+	`, instanceName)
+	if err != nil {
+		return nil, fmt.Errorf("get memberships for %q: %w", instanceName, err)
+	}
+	var channelNames []string
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan membership: %w", err)
+		}
+		channelNames = append(channelNames, ch)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate memberships: %w", err)
+	}
+	rows.Close()
+
+	if len(channelNames) == 0 {
+		return nil, nil
 	}
 
 	result := make(map[string][]Message)
-	for _, m := range memberships {
-		msgs, err := d.Recv(m.ChannelName, instanceName)
-		if err != nil {
-			return nil, fmt.Errorf("recv from %q: %w", m.ChannelName, err)
+	for _, channelName := range channelNames {
+		// Get current cursor.
+		var lastReadID int64
+		err := tx.QueryRow(`
+			SELECT last_read_id FROM read_cursors
+			WHERE channel_name = ? AND instance_name = ?
+		`, channelName, instanceName).Scan(&lastReadID)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, fmt.Errorf("get cursor for %q: %w", channelName, err)
 		}
-		if len(msgs) > 0 {
-			result[m.ChannelName] = msgs
+
+		// Fetch unread messages.
+		msgRows, err := tx.Query(`
+			SELECT id, channel_name, from_name, body, created_at
+			FROM messages
+			WHERE channel_name = ? AND id > ?
+			ORDER BY id
+		`, channelName, lastReadID)
+		if err != nil {
+			return nil, fmt.Errorf("query messages in %q: %w", channelName, err)
+		}
+
+		var messages []Message
+		var maxID int64
+		for msgRows.Next() {
+			var msg Message
+			if err := msgRows.Scan(&msg.ID, &msg.ChannelName, &msg.FromName, &msg.Body, &msg.CreatedAt); err != nil {
+				msgRows.Close()
+				return nil, fmt.Errorf("scan message: %w", err)
+			}
+			if msg.ID > maxID {
+				maxID = msg.ID
+			}
+			messages = append(messages, msg)
+		}
+		if err := msgRows.Err(); err != nil {
+			msgRows.Close()
+			return nil, fmt.Errorf("iterate messages in %q: %w", channelName, err)
+		}
+		msgRows.Close()
+
+		// Advance cursor if we read anything.
+		if maxID > lastReadID {
+			_, err = tx.Exec(`
+				INSERT INTO read_cursors (channel_name, instance_name, last_read_id)
+				VALUES (?, ?, ?)
+				ON CONFLICT (channel_name, instance_name) DO UPDATE SET
+					last_read_id = excluded.last_read_id
+			`, channelName, instanceName, maxID)
+			if err != nil {
+				return nil, fmt.Errorf("update cursor for %q: %w", channelName, err)
+			}
+		}
+
+		if len(messages) > 0 {
+			result[channelName] = messages
 		}
 	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit recv-all tx: %w", err)
+	}
+
 	return result, nil
 }
 
 // DeleteChannel transactionally deletes a channel and all associated data.
 // Returns an error if the channel does not exist.
 func (d *DB) DeleteChannel(name string) error {
+	return d.deleteChannel(name, false)
+}
+
+// DeleteChannelIfEmpty transactionally deletes a channel only if it has no members.
+// Returns an error if the channel has members or does not exist.
+func (d *DB) DeleteChannelIfEmpty(name string) error {
+	return d.deleteChannel(name, true)
+}
+
+func (d *DB) deleteChannel(name string, requireEmpty bool) error {
 	tx, err := d.conn.Begin()
 	if err != nil {
 		return fmt.Errorf("begin delete channel tx: %w", err)
@@ -436,6 +560,17 @@ func (d *DB) DeleteChannel(name string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("check channel %q: %w", name, err)
+	}
+
+	if requireEmpty {
+		var memberCount int
+		err = tx.QueryRow("SELECT COUNT(*) FROM members WHERE channel_name = ?", name).Scan(&memberCount)
+		if err != nil {
+			return fmt.Errorf("count members of %q: %w", name, err)
+		}
+		if memberCount > 0 {
+			return fmt.Errorf("channel %q has %d member(s) — cannot delete", name, memberCount)
+		}
 	}
 
 	// Delete in dependency order: read_cursors → messages → members → channel.

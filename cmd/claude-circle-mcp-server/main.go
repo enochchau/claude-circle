@@ -61,6 +61,7 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 		mcp.WithString("channel", mcp.Required(), mcp.Description("Channel name for the worker to join")),
 		mcp.WithString("task", mcp.Required(), mcp.Description("Task prompt for the worker")),
 		mcp.WithString("worker_name", mcp.Required(), mcp.Description("Name for the worker instance")),
+		mcp.WithString("caller_name", mcp.Description("Name of the caller who should own auto-created channels (defaults to worker_name)")),
 		mcp.WithString("workdir", mcp.Description("Working directory for the worker (defaults to cwd)")),
 	)
 
@@ -79,9 +80,9 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			callerName := req.GetString("caller_name", workerName)
 			workdir := req.GetString("workdir", "")
 			if workdir == "" {
-				// The MCP server's own CWD is not the caller's directory.
 				// Check env vars that may carry the caller's working directory.
 				for _, env := range []string{"CLAUDE_WORKING_DIRECTORY", "INIT_CWD"} {
 					if v := os.Getenv(env); v != "" {
@@ -91,18 +92,25 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 				}
 			}
 			if workdir == "" {
+				// Fall back to the MCP server's own CWD — typically the project root
+				// since Claude Code launches the server from the project directory.
+				if cwd, err := os.Getwd(); err == nil {
+					workdir = cwd
+				}
+			}
+			if workdir == "" {
 				return mcp.NewToolResultError("workdir parameter is required: unable to determine caller's working directory from environment"), nil
 			}
 
-			// Ensure channel exists.
-			ch, err := d.GetChannel(channel)
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("get channel: %v", err)), nil
-			}
-			if ch == nil {
-				if err := d.CreateChannel(channel, workerName); err != nil {
+			// Ensure channel exists — attempt create and ignore "already exists" to
+			// avoid TOCTOU race between GetChannel and CreateChannel.
+			if err := d.CreateChannel(channel, callerName); err != nil {
+				// Check if channel already exists (not a real error).
+				ch, getErr := d.GetChannel(channel)
+				if getErr != nil || ch == nil {
 					return mcp.NewToolResultError(fmt.Sprintf("create channel: %v", err)), nil
 				}
+				// Channel already existed, that's fine.
 			}
 
 			// Build the claude prompt that joins the channel and starts work.
@@ -385,15 +393,8 @@ func deleteChannelTool(d *db.DB) server.ServerTool {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 
-			members, err := d.GetMembers(channel)
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("get members: %v", err)), nil
-			}
-			if len(members) > 0 {
-				return mcp.NewToolResultError(fmt.Sprintf("channel %q has %d member(s) — cannot delete", channel, len(members))), nil
-			}
-
-			if err := d.DeleteChannel(channel); err != nil {
+			// Use DeleteChannelIfEmpty for atomic check+delete (no TOCTOU race).
+			if err := d.DeleteChannelIfEmpty(channel); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("delete channel: %v", err)), nil
 			}
 			return mcp.NewToolResultText(fmt.Sprintf("Channel %q deleted.", channel)), nil

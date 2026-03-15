@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/enochchau/claude-circle/db"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +32,7 @@ var channelCreateCmd = &cobra.Command{
 		if err != nil {
 			fatal(err)
 		}
-		if err := d.Join(channelName, callerName, sessionID, "owner", db.PriorityOwner, cwd, ""); err != nil {
+		if err := d.AddOwner(channelName, callerName, sessionID, cwd); err != nil {
 			fatal(err)
 		}
 

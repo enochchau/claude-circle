@@ -13,12 +13,11 @@ var joinCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		channel, _ := cmd.Flags().GetString("channel")
 		name, _ := cmd.Flags().GetString("name")
-		role, _ := cmd.Flags().GetString("role")
-		priority, _ := cmd.Flags().GetInt("priority")
 		sessionID, _ := cmd.Flags().GetString("session-id")
 		cwd, _ := cmd.Flags().GetString("cwd")
 		task, _ := cmd.Flags().GetString("task")
 
+		// Default cwd to current working directory.
 		if cwd == "" {
 			var err error
 			cwd, err = os.Getwd()
@@ -30,11 +29,11 @@ var joinCmd = &cobra.Command{
 		d := openDB()
 		defer d.Close()
 
-		if err := d.Join(channel, name, sessionID, role, priority, cwd, task); err != nil {
+		if err := d.Join(channel, name, sessionID, cwd, task); err != nil {
 			fatal(err)
 		}
 
-		fmt.Printf("%s joined #%s as %s\n", name, channel, role)
+		fmt.Printf("%s joined #%s as %s\n", name, channel, "member")
 	},
 }
 
@@ -43,8 +42,6 @@ func init() {
 	joinCmd.MarkFlagRequired("channel")
 	joinCmd.Flags().String("name", "", "Instance name (required)")
 	joinCmd.MarkFlagRequired("name")
-	joinCmd.Flags().String("role", "member", "Role (owner, moderator, member)")
-	joinCmd.Flags().Int("priority", 10, "Priority")
 	joinCmd.Flags().String("session-id", "cli", "Session ID")
 	joinCmd.Flags().String("cwd", "", "Working directory")
 	joinCmd.Flags().String("task", "", "Task description")

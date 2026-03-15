@@ -90,8 +90,8 @@ func TestJoinAndMembers(t *testing.T) {
 	// Create channel + join as owner.
 	runCLI(t, bin, home, "channel", "create", "dev", "--name", "alice")
 
-	// Join as member.
-	stdout, _, code := runCLI(t, bin, home, "join", "--channel", "dev", "--name", "bob", "--role", "member")
+	// Join as member (no --role flag needed, always joins as member).
+	stdout, _, code := runCLI(t, bin, home, "join", "--channel", "dev", "--name", "bob")
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d", code)
 	}
@@ -119,8 +119,6 @@ func TestMembersEmpty(t *testing.T) {
 	bin := buildBinary(t)
 	home := t.TempDir()
 
-	// Create channel, then list members (only the owner should be there,
-	// but let's test the empty case by querying a non-existent channel).
 	// GetMembers on a non-existent channel returns empty list, not error.
 	stdout, _, code := runCLI(t, bin, home, "members", "--channel", "nonexistent")
 	if code != 0 {
@@ -316,12 +314,11 @@ func TestPromoteInsufficientPriority(t *testing.T) {
 
 	runCLI(t, bin, home, "channel", "create", "dev", "--name", "alice")
 	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "bob")
+	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "carol")
 
-	// Promote bob to moderator first.
+	// Promote both bob and carol to moderator via alice (owner).
 	runCLI(t, bin, home, "promote", "--channel", "dev", "--name", "alice", "--target", "bob", "--role", "moderator")
-
-	// Join carol as moderator too.
-	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "carol", "--role", "moderator", "--priority", "50")
+	runCLI(t, bin, home, "promote", "--channel", "dev", "--name", "alice", "--target", "carol", "--role", "moderator")
 
 	// bob (moderator, priority 50) tries to promote carol (moderator, priority 50) — should fail (equal priority).
 	_, stderr, code := runCLI(t, bin, home, "promote", "--channel", "dev", "--name", "bob", "--target", "carol", "--role", "moderator")
@@ -412,10 +409,12 @@ func TestKickInsufficientPriority(t *testing.T) {
 	home := t.TempDir()
 
 	runCLI(t, bin, home, "channel", "create", "dev", "--name", "alice")
+	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "bob")
+	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "carol")
 
-	// Join bob and carol as moderators (same priority).
-	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "bob", "--role", "moderator", "--priority", "50")
-	runCLI(t, bin, home, "join", "--channel", "dev", "--name", "carol", "--role", "moderator", "--priority", "50")
+	// Promote both to moderator via alice (owner).
+	runCLI(t, bin, home, "promote", "--channel", "dev", "--name", "alice", "--target", "bob", "--role", "moderator")
+	runCLI(t, bin, home, "promote", "--channel", "dev", "--name", "alice", "--target", "carol", "--role", "moderator")
 
 	// bob (moderator, priority 50) tries to kick carol (moderator, priority 50) — should fail.
 	_, stderr, code := runCLI(t, bin, home, "kick", "--channel", "dev", "--name", "bob", "--target", "carol")

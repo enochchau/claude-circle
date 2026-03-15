@@ -2,7 +2,7 @@
   "mcpServers": {
     "claude-circle": {
       "command": "go",
-      "args": ["run", "./cmd/mcp-server"]
+      "args": ["run", "./cmd/claude-circle-mcp-server"]
     }
   }
 }

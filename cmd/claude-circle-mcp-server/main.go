@@ -140,7 +140,8 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 				`You are %s. You are on claude-circle channel %q. Do this task: %s
 
 Send progress updates via the send_message MCP tool (channel: %s, name: %s).
-Check your peers with the list_members MCP tool (channel: %s).`,
+Check your peers with the list_members MCP tool (channel: %s).
+New messages from your channel will be delivered to you automatically after each response — act on them when they arrive.`,
 				workerName, channel, task,
 				channel, workerName,
 				channel,
@@ -148,9 +149,10 @@ Check your peers with the list_members MCP tool (channel: %s).`,
 
 			sessionName := fmt.Sprintf("cc-%s", workerName)
 
-			// Launch claude interactively in tmux.
+			// Launch claude interactively in tmux with the worker's identity set
+			// so the Stop hook (hooks/check-messages.sh) can check for messages.
 			cmd := exec.Command("tmux", "new-session", "-d", "-s", sessionName, "-c", workdir,
-				"claude",
+				"env", fmt.Sprintf("CLAUDE_CIRCLE_NAME=%s", workerName), "claude",
 			)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("tmux: %v\n%s", err, string(out))), nil

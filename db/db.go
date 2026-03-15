@@ -226,6 +226,11 @@ func (d *DB) AddOwner(channelName, instanceName, sessionID, cwd string) error {
 	return d.addMember(channelName, instanceName, sessionID, "owner", PriorityOwner, cwd, "")
 }
 
+// AddMember adds an instance to a channel with the specified role and priority.
+func (d *DB) AddMember(channelName, instanceName, sessionID, role string, priority int, cwd, task string) error {
+	return d.addMember(channelName, instanceName, sessionID, role, priority, cwd, task)
+}
+
 // Leave removes an instance from a channel.
 func (d *DB) Leave(channelName, instanceName string) error {
 	_, err := d.conn.Exec(

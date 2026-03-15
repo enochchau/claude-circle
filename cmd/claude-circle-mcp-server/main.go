@@ -145,6 +145,17 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 				// Channel already existed, that's fine.
 			}
 
+			// Auto-join the caller to the channel if they're not already a member.
+			member, err := d.GetMember(channel, callerName)
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("check caller membership: %v", err)), nil
+			}
+			if member == nil {
+				if err := d.AddMember(channel, callerName, "", "owner", db.PriorityOwner, workdir, ""); err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("auto-join caller: %v", err)), nil
+				}
+			}
+
 			// Build the claude prompt that joins the channel and starts work.
 			prompt := fmt.Sprintf(
 				`You are %s. Join claude-circle channel %q then do this task: %s

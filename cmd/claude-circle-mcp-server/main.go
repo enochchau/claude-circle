@@ -27,35 +27,6 @@ func formatChannelMessages(allMsgs map[string][]db.Message) string {
 	return sb.String()
 }
 
-// waitForTmuxReady polls a tmux session's pane output until Claude Code
-// appears ready to accept input, or until the timeout is reached.
-// It looks for the ">" prompt character that Claude Code displays when idle.
-func waitForTmuxReady(session string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	poll := 500 * time.Millisecond
-
-	for time.Now().Before(deadline) {
-		out, err := exec.Command("tmux", "capture-pane", "-t", session, "-p").Output()
-		if err == nil {
-			content := strings.TrimSpace(string(out))
-			// Claude Code shows ">" as its input prompt when ready.
-			// Check if the last non-empty line ends with or is ">".
-			lines := strings.Split(content, "\n")
-			for i := len(lines) - 1; i >= 0; i-- {
-				line := strings.TrimSpace(lines[i])
-				if line == "" {
-					continue
-				}
-				if line == ">" || strings.HasSuffix(line, ">") {
-					return nil
-				}
-				break
-			}
-		}
-		time.Sleep(poll)
-	}
-	return fmt.Errorf("timeout after %s waiting for claude to be ready in session %q", timeout, session)
-}
 
 func main() {
 	d, err := db.Open()
@@ -161,17 +132,13 @@ func spawnWorkerTool(d *db.DB) server.ServerTool {
 
 			// Build the claude prompt that joins the channel and starts work.
 			prompt := fmt.Sprintf(
-				`You are %s. Join claude-circle channel %q then do this task: %s
+				`You are %s. You are on claude-circle channel %q. Do this task: %s
 
-On startup run:
-claude-circle join --channel %s --name %s --task %q
-Check your peers with: claude-circle members --channel %s
-Then begin work. Send progress updates via:
-claude-circle send --channel %s --name %s --body "your update"`,
+Send progress updates via the send_message MCP tool (channel: %s, name: %s).
+Check your peers with the list_members MCP tool (channel: %s).`,
 				workerName, channel, task,
-				channel, workerName, task,
-				channel,
 				channel, workerName,
+				channel,
 			)
 
 			sessionName := fmt.Sprintf("cc-%s", workerName)
@@ -184,10 +151,8 @@ claude-circle send --channel %s --name %s --body "your update"`,
 				return mcp.NewToolResultError(fmt.Sprintf("tmux: %v\n%s", err, string(out))), nil
 			}
 
-			// Poll tmux pane until Claude Code is ready for input.
-			if err := waitForTmuxReady(sessionName, 30*time.Second); err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("waiting for claude to start: %v", err)), nil
-			}
+			// Give Claude Code time to start up before sending the prompt.
+			time.Sleep(2 * time.Second)
 
 			// Send the initial prompt via tmux send-keys.
 			sendCmd := exec.Command("tmux", "send-keys", "-t", sessionName, prompt, "Enter")

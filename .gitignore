@@ -1,1 +1,3 @@
-claude-circle
+bin/
+/claude-circle
+/claude-circle-mcp-server

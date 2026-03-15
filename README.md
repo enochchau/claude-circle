@@ -18,7 +18,7 @@ The MCP server exposes claude-circle as tools that Claude Code discovers automat
 ## Install
 
 ```bash
-go install github.com/enochchau/claude-circle@latest
+go install github.com/enochchau/claude-circle/cmd/claude-circle-mcp-server@latest
 ```
 
 Requires CGO (for [go-sqlite3](https://github.com/mattn/go-sqlite3)).
@@ -31,7 +31,18 @@ Add a `.mcp.json` to your project root pointing at the MCP server:
 {
   "mcpServers": {
     "claude-circle": {
-      "type": "stdio",
+      "command": "claude-circle-mcp-server"
+    }
+  }
+}
+```
+
+Or run from source:
+
+```json
+{
+  "mcpServers": {
+    "claude-circle": {
       "command": "go",
       "args": ["run", "./cmd/claude-circle-mcp-server"]
     }
@@ -43,80 +54,53 @@ Claude Code auto-discovers this and makes the tools available.
 
 ## Usage
 
-### Channels
+All interaction happens through MCP tools. Ask Claude Code to spawn workers, send messages, or check on progress — it will call the appropriate tools.
 
-```bash
-# Create a channel (you become owner)
-claude-circle channel create my-pod --name alice
+### Spawning workers
 
-# List all channels
-claude-circle channel list
-```
+Tell Claude Code to spawn workers with tasks:
 
-### Joining and leaving
+> "Spawn 3 workers to refactor the auth, api, and db packages"
 
-```bash
-# Join a channel
-claude-circle join --channel my-pod --name bob --role member --priority 10
+Claude Code calls `spawn_worker` for each, which:
+1. Creates a channel (if needed) and joins as owner
+2. Adds the worker as a channel member
+3. Launches a Claude Code instance in a tmux session
+4. Sends the task prompt to the worker
 
-# Leave a channel
-claude-circle leave --channel my-pod --name bob
+### Monitoring
 
-# Leave all channels
-claude-circle leave-all --name bob
-```
+- Ask Claude Code to check on workers — it calls `check_workers` or `worker_status`
+- Attach to a worker's tmux session directly: `tmux attach -t cc-<worker_name>`
+- List all worker sessions: `tmux ls | grep cc-`
 
 ### Messaging
 
-```bash
-# Send a message
-claude-circle send --channel my-pod --name alice --body "bob: handle auth, charlie: handle tests"
-
-# Check messages (single channel)
-claude-circle recv --name bob --channel my-pod
-
-# Check messages (all channels)
-claude-circle recv --name bob
-```
-
-### Members
-
-```bash
-# List channel members
-claude-circle members --channel my-pod
-```
-
-### Moderation (owner/moderator only)
-
-```bash
-# Promote a member to moderator
-claude-circle promote --channel my-pod --name alice --target bob --role moderator
-
-# Kick a member from a channel
-claude-circle kick --channel my-pod --name alice --target charlie
-```
+Workers communicate through channels via `send_message` and `recv_messages`. Messages from owners and moderators are **directives** that workers must follow.
 
 ## Roles
 
 | Role | Default priority | Permissions |
 |---|---|---|
-| owner | 100 | Created the channel. Can promote, kick, do everything. One per channel. |
+| owner | 100 | Created the channel. Can do everything. One per channel. |
 | moderator | 50 | Can kick lower-priority members. Messages are directives. |
 | member | 10 | Can send and receive. Must follow owner/moderator directives. |
-
-Priority is a number. Higher priority outranks lower. You can only kick/promote members with lower priority than yours.
 
 ## MCP Tools
 
 | Tool | Description | Key Params |
 |------|-------------|------------|
-| `spawn_worker` | Launch claude in a tmux session, join channel, start task | `channel`, `task`, `worker_name`, `workdir?` |
+| `spawn_worker` | Launch Claude Code in a tmux session, join channel, start task | `channel`, `task`, `worker_name`, `workdir?` |
+| `kill_worker` | Kill a worker's tmux session and remove from all channels | `worker_name` |
 | `check_workers` | Receive all unread messages for caller | `name` |
+| `worker_status` | Get tmux pane output of workers | `worker_name?` |
+| `nudge_worker` | Send a message to a worker's tmux session | `worker_name`, `message` |
 | `send_message` | Send a message to a channel | `channel`, `name`, `body` |
 | `recv_messages` | Receive from one or all channels | `name`, `channel?` |
 | `list_channels` | List all channels with member counts | (none) |
 | `list_members` | List members of a channel | `channel` |
 | `cleanup_channels` | Delete all channels with 0 members | (none) |
+| `cleanup_stale_members` | Detect dead tmux sessions and remove stale members | (none) |
 | `delete_channel` | Delete a specific empty channel | `channel` |
 
 ## Database
@@ -129,24 +113,28 @@ Schema tables:
 - **messages** — message content with sender, channel, and timestamp
 - **read_cursors** — per-member read position for each channel (prevents double delivery)
 
+## Building
+
+```bash
+make build    # build to bin/
+make install  # go install
+make test     # run tests
+make fmt      # go fmt
+make vet      # go vet
+make lint     # golangci-lint (if installed)
+make clean    # remove bin/
+```
+
 ## File structure
 
 ```
-├── main.go                          # Entry point
-├── cmd/                             # CLI commands (cobra)
-│   ├── root.go                      # Root command
-│   ├── channel.go                   # channel create, channel list
-│   ├── join.go                      # join
-│   ├── leave.go                     # leave, leave-all
-│   ├── members.go                   # members
-│   ├── send.go                      # send
-│   ├── recv.go                      # recv (single channel or all)
-│   ├── promote.go                   # promote
-│   ├── kick.go                      # kick
-│   ├── permissions.go               # Permission checks for moderation
-│   └── claude-circle-mcp-server/    # MCP server
-│       └── main.go                  # MCP tools over stdio
+├── cmd/
+│   └── claude-circle-mcp-server/
+│       └── main.go              # MCP server (all tools over stdio)
 ├── db/
-│   └── db.go                        # SQLite layer (schema, all queries)
-└── CLAUDE.md                        # Instructions for Claude instances
+│   ├── db.go                    # SQLite layer (schema, all queries)
+│   └── db_test.go               # Database tests
+├── Makefile                     # Build targets
+├── CLAUDE.md                    # Instructions for Claude instances
+└── .mcp.json                   # MCP server config
 ```

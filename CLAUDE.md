@@ -29,6 +29,8 @@ The MCP server (`cmd/claude-circle-mcp-server/main.go`) exposes claude-circle as
 | `list_channels` | List all channels with member counts | (none) |
 | `list_members` | List members of a channel | `channel` |
 | `cleanup_channels` | Delete all channels with 0 members | (none) |
+| `kill_worker` | Kill a worker's tmux session and remove from all channels | `worker_name` |
+| `cleanup_stale_members` | Detect dead tmux sessions and remove stale member records | (none) |
 | `delete_channel` | Delete a specific empty channel | `channel` |
 
 ## CLI Commands

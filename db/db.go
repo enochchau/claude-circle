@@ -292,6 +292,20 @@ func (d *DB) GetMember(channelName, instanceName string) (*Member, error) {
 	return &m, nil
 }
 
+// GetAllMembers returns all members across all channels.
+func (d *DB) GetAllMembers() ([]Member, error) {
+	rows, err := d.conn.Query(`
+		SELECT channel_name, instance_name, session_id, role, priority, cwd, task, joined_at
+		FROM members
+		ORDER BY instance_name, channel_name
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("get all members: %w", err)
+	}
+	defer rows.Close()
+	return scanMembers(rows)
+}
+
 // GetMemberships returns all channels an instance belongs to.
 func (d *DB) GetMemberships(instanceName string) ([]Member, error) {
 	rows, err := d.conn.Query(`

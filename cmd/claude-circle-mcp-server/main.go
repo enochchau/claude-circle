@@ -68,12 +68,14 @@ func main() {
 
 	s.AddTools(
 		spawnWorkerTool(d),
+		killWorkerTool(d),
 		checkWorkersTool(d),
 		sendMessageTool(d),
 		recvMessagesTool(d),
 		listChannelsTool(d),
 		listMembersTool(d),
 		cleanupChannelsTool(d),
+		cleanupStaleMembersTool(d),
 		deleteChannelTool(d),
 		nudgeWorkerTool(),
 	)
@@ -195,6 +197,108 @@ claude-circle send --channel %s --name %s --body "your update"`,
 			return mcp.NewToolResultText(fmt.Sprintf(
 				"Worker %q spawned in tmux session %q on channel %q\nworkdir: %s",
 				workerName, sessionName, channel, workdir,
+			)), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// kill_worker
+// ---------------------------------------------------------------------------
+
+func killWorkerTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("kill_worker",
+		mcp.WithDescription("Kill a worker's tmux session and remove it from all channels"),
+		mcp.WithString("worker_name", mcp.Required(), mcp.Description("Name of the worker to kill (tmux session cc-<worker_name>)")),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			workerName, err := req.RequireString("worker_name")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+
+			sessionName := fmt.Sprintf("cc-%s", workerName)
+
+			// Kill the tmux session.
+			killCmd := exec.Command("tmux", "kill-session", "-t", sessionName)
+			killOut, killErr := killCmd.CombinedOutput()
+
+			// Leave all channels regardless of whether tmux kill succeeded
+			// (session may already be dead).
+			if err := d.LeaveAll(workerName); err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("leave all channels: %v", err)), nil
+			}
+
+			if killErr != nil {
+				return mcp.NewToolResultText(fmt.Sprintf(
+					"Worker %q removed from all channels. tmux session %q was not running: %s",
+					workerName, sessionName, strings.TrimSpace(string(killOut)),
+				)), nil
+			}
+
+			return mcp.NewToolResultText(fmt.Sprintf(
+				"Worker %q killed (tmux session %q terminated) and removed from all channels.",
+				workerName, sessionName,
+			)), nil
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// cleanup_stale_members
+// ---------------------------------------------------------------------------
+
+// tmuxSessionExists checks whether a tmux session with the given name exists.
+func tmuxSessionExists(session string) bool {
+	err := exec.Command("tmux", "has-session", "-t", session).Run()
+	return err == nil
+}
+
+func cleanupStaleMembersTool(d *db.DB) server.ServerTool {
+	tool := mcp.NewTool("cleanup_stale_members",
+		mcp.WithDescription("Detect dead tmux sessions (cc-*) and remove their stale member records from all channels"),
+	)
+
+	return server.ServerTool{
+		Tool: tool,
+		Handler: func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			allMembers, err := d.GetAllMembers()
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("get all members: %v", err)), nil
+			}
+
+			// Collect unique instance names that look like spawned workers
+			// (they have cc-<name> tmux sessions).
+			seen := make(map[string]bool)
+			var stale []string
+			for _, m := range allMembers {
+				if seen[m.InstanceName] {
+					continue
+				}
+				seen[m.InstanceName] = true
+
+				sessionName := fmt.Sprintf("cc-%s", m.InstanceName)
+				if !tmuxSessionExists(sessionName) {
+					stale = append(stale, m.InstanceName)
+				}
+			}
+
+			if len(stale) == 0 {
+				return mcp.NewToolResultText("No stale members found."), nil
+			}
+
+			for _, name := range stale {
+				if err := d.LeaveAll(name); err != nil {
+					return mcp.NewToolResultError(fmt.Sprintf("remove stale member %q: %v", name, err)), nil
+				}
+			}
+
+			return mcp.NewToolResultText(fmt.Sprintf(
+				"Removed %d stale member(s): %s",
+				len(stale), strings.Join(stale, ", "),
 			)), nil
 		},
 	}

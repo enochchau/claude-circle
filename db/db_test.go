@@ -257,6 +257,44 @@ func TestGetMember(t *testing.T) {
 	}
 }
 
+func TestGetAllMembers(t *testing.T) {
+	d := openTestDB(t)
+	d.CreateChannel("ch1", "alice")
+	d.CreateChannel("ch2", "alice")
+	d.Join("ch1", "bob", "s1", "", "")
+	d.Join("ch2", "bob", "s1", "", "")
+	d.Join("ch1", "carol", "s2", "", "")
+
+	members, err := d.GetAllMembers()
+	if err != nil {
+		t.Fatalf("GetAllMembers: %v", err)
+	}
+	if len(members) != 3 {
+		t.Fatalf("expected 3 members, got %d", len(members))
+	}
+
+	// Should be ordered by instance_name, channel_name.
+	if members[0].InstanceName != "bob" || members[0].ChannelName != "ch1" {
+		t.Fatalf("unexpected first member: %+v", members[0])
+	}
+	if members[1].InstanceName != "bob" || members[1].ChannelName != "ch2" {
+		t.Fatalf("unexpected second member: %+v", members[1])
+	}
+	if members[2].InstanceName != "carol" || members[2].ChannelName != "ch1" {
+		t.Fatalf("unexpected third member: %+v", members[2])
+	}
+
+	// Empty DB should return empty slice.
+	d2 := openTestDB(t)
+	members, err = d2.GetAllMembers()
+	if err != nil {
+		t.Fatalf("GetAllMembers empty: %v", err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("expected 0 members, got %d", len(members))
+	}
+}
+
 func TestGetMemberships(t *testing.T) {
 	d := openTestDB(t)
 	d.CreateChannel("ch1", "alice")
